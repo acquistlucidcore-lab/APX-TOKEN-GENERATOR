@@ -1,6 +1,3 @@
-# GitHub Actions - Build Windows EXE
-# Place this file in .github/workflows/build.yml
-
 name: Build Vesper EXE
 
 on:
@@ -27,11 +24,9 @@ jobs:
           pip install -r requirements.txt
           pip install pyinstaller
 
-      - name: Build EXE
+      - name: Build EXE (with console so it does not close)
         run: |
-          pyinstaller --onefile --noconsole --name "Vesper_Token_Generator" --icon=NONE main.py
-        # If you want console window (recommended for seeing logs):
-        # pyinstaller --onefile --name "Vesper_Token_Generator" main.py
+          pyinstaller --onefile --console --name "Vesper_Token_Generator" main.py
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v4

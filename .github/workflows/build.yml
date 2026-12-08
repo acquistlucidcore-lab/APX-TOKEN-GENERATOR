@@ -1,36 +1,40 @@
-name: Build VESPER TOKEN GENERATOR EXE
+# GitHub Actions - Build Windows EXE
+# Place this file in .github/workflows/build.yml
+
+name: Build Vesper EXE
 
 on:
+  workflow_dispatch:
   push:
     branches: [ main, master ]
-  workflow_dispatch:
 
 jobs:
   build:
     runs-on: windows-latest
 
     steps:
-    - name: Checkout code
-      uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
 
-    - name: Set up Python
-      uses: actions/setup-python@v5
-      with:
-        python-version: '3.11'
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
 
-    - name: Install dependencies
-      run: |
-        python -m pip install --upgrade pip
-        pip install -r requirements.txt
-        pip install pyinstaller
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller
 
-    - name: Build EXE with PyInstaller
-      run: |
-        pyinstaller --onefile --console --name "VESPER_TOKEN_GENERATOR" --clean main.py
+      - name: Build EXE
+        run: |
+          pyinstaller --onefile --noconsole --name "Vesper_Token_Generator" --icon=NONE main.py
+        # If you want console window (recommended for seeing logs):
+        # pyinstaller --onefile --name "Vesper_Token_Generator" main.py
 
-    - name: Upload EXE Artifact
-      uses: actions/upload-artifact@v4
-      with:
-        name: VESPER_TOKEN_GENERATOR
-        path: dist/VESPER_TOKEN_GENERATOR.exe
-        retention-days: 7
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Vesper-EXE
+          path: dist/Vesper_Token_Generator.exe

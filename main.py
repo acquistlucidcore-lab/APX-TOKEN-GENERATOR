@@ -1,18 +1,19 @@
 import os
+import sys
 import time
 import json
 import random
 import string
 import re
+import traceback
 import requests
-from concurrent.futures import ThreadPoolExecutor
-from colorama import Fore, init
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from colorama import Fore, Style, init
 import undetected_chromedriver as uc
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait, Select
 from selenium.webdriver.support import expected_conditions as EC
-from selenium.webdriver.common.keys import Keys
-from selenium.webdriver.common.action_chains import ActionChains
+from selenium.common.exceptions import TimeoutException, NoSuchElementException, WebDriverException
 
 init(autoreset=True)
 
@@ -24,246 +25,268 @@ BANNER = f"""
 ╚██╗ ██╔╝██╔══╝  ╚════██║██╔═══╝ ██╔══╝  ██╔══██╗
  ╚████╔╝ ███████╗███████║██║     ███████╗██║  ██║
   ╚═══╝  ╚══════╝╚══════╝╚═╝     ╚══════╝╚═╝  ╚═╝
-{Fore.CYAN}          TOKEN GENERATOR  |  VESPER
+{Fore.CYAN}          TOKEN GENERATOR  |  VESPER v2
 {Fore.WHITE}"""
 
-def load_config():
-    if not os.path.exists("config.json"):
-        with open("config.json", "w") as f:
-            json.dump({
-                "invite_code": "",
-                "threads": 1,
-                "headless": False,
-                "proxy": ""
-            }, f, indent=2)
-    with open("config.json") as f:
-        return json.load(f)
+def safe_print(msg):
+    try:
+        print(msg)
+    except:
+        pass
 
-def random_string(length=12):
+def load_config():
+    default = {"invite_code": "", "threads": 1, "headless": False, "proxy": ""}
+    try:
+        if not os.path.exists("config.json"):
+            with open("config.json", "w") as f:
+                json.dump(default, f, indent=2)
+            return default
+        with open("config.json") as f:
+            cfg = json.load(f)
+            for k, v in default.items():
+                if k not in cfg:
+                    cfg[k] = v
+            return cfg
+    except:
+        return default
+
+def random_string(length=11):
     return ''.join(random.choices(string.ascii_lowercase + string.digits, k=length))
 
 def generate_username():
-    # Clean usernames that Discord accepts
-    adjectives = ["dark", "silent", "frozen", "neon", "shadow", "crystal", "void", "lunar", "storm", "blaze", "ghost", "cyber"]
-    nouns = ["wolf", "fox", "raven", "blade", "hunter", "knight", "spirit", "reaper", "phoenix", "tiger"]
-    return f"{random.choice(adjectives)}{random.choice(nouns)}{random.randint(10,99)}"
+    adj = ["dark", "silent", "neon", "shadow", "void", "lunar", "storm", "blaze", "ghost", "cyber", "frost", "crimson"]
+    noun = ["wolf", "fox", "raven", "blade", "hunter", "knight", "spirit", "reaper", "phoenix", "tiger", "viper", "specter"]
+    return f"{random.choice(adj)}{random.choice(noun)}{random.randint(10,99)}"
 
 def generate_password():
-    return random_string(10) + "X9!"
+    return random_string(9) + "A7!"
 
-def create_temp_mail():
-    """Create temp mail using mail.tm with multiple domain tries"""
-    try:
-        domains_resp = requests.get("https://api.mail.tm/domains", timeout=10)
-        domains = domains_resp.json().get("hydra:member", [])
-        if not domains:
-            raise Exception("No domains available")
-        
-        # Try multiple domains
-        random.shuffle(domains)
-        for domain_obj in domains[:5]:
-            domain = domain_obj["domain"]
-            address = f"{random_string(10)}@{domain}"
-            password = random_string(14)
-            
-            try:
-                r = requests.post("https://api.mail.tm/accounts", 
-                                  json={"address": address, "password": password},
-                                  timeout=10)
-                if r.status_code == 201:
-                    token_r = requests.post("https://api.mail.tm/token",
-                                           json={"address": address, "password": password},
-                                           timeout=10)
-                    if token_r.status_code == 200:
-                        token = token_r.json()["token"]
-                        return address, password, token
-            except:
+def create_temp_mail(max_retries=4):
+    for attempt in range(max_retries):
+        try:
+            r = requests.get("https://api.mail.tm/domains", timeout=8)
+            domains = r.json().get("hydra:member", [])
+            if not domains:
+                time.sleep(1)
                 continue
-        raise Exception("Failed to create temp mail")
-    except Exception as e:
-        raise Exception(f"Temp mail error: {e}")
+            random.shuffle(domains)
+            for d in domains[:6]:
+                domain = d.get("domain")
+                if not domain:
+                    continue
+                address = f"{random_string(9)}@{domain}"
+                password = random_string(13)
+                try:
+                    acc = requests.post("https://api.mail.tm/accounts",
+                                        json={"address": address, "password": password},
+                                        timeout=8)
+                    if acc.status_code == 201:
+                        tok = requests.post("https://api.mail.tm/token",
+                                            json={"address": address, "password": password},
+                                            timeout=8)
+                        if tok.status_code == 200:
+                            return address, password, tok.json()["token"]
+                except:
+                    continue
+        except:
+            time.sleep(1.2)
+    raise Exception("Could not create temporary email")
 
-def wait_for_verification_link(mail_token, timeout=90):
+def wait_for_verification_link(mail_token, timeout=75):
     headers = {"Authorization": f"Bearer {mail_token}"}
     start = time.time()
     while time.time() - start < timeout:
         try:
-            msgs = requests.get("https://api.mail.tm/messages", headers=headers, timeout=8).json()
+            msgs = requests.get("https://api.mail.tm/messages", headers=headers, timeout=6).json()
             if msgs.get("hydra:totalItems", 0) > 0:
                 msg_id = msgs["hydra:member"][0]["id"]
-                full = requests.get(f"https://api.mail.tm/messages/{msg_id}", headers=headers, timeout=8).json()
-                body = str(full.get("text", "")) + str(full.get("html", ""))
-                
-                # Multiple patterns for Discord verification
+                full = requests.get(f"https://api.mail.tm/messages/{msg_id}", headers=headers, timeout=6).json()
+                body = str(full.get("text", "")) + " " + str(full.get("html", ""))
                 patterns = [
-                    r'https://click\.discord\.com/ls/click\?upn=[^\s"\'<>]+',
-                    r'https://discord\.com/verify[^\s"\'<>]+',
-                    r'https://discordapp\.com/verify[^\s"\'<>]+'
+                    r'https://click\.discord\.com/ls/click\?upn=[^\s"\'<>\\]+',
+                    r'https://discord\.com/verify[^\s"\'<>\\]+',
+                    r'https://discordapp\.com/verify[^\s"\'<>\\]+'
                 ]
-                for pattern in patterns:
-                    match = re.search(pattern, body)
-                    if match:
-                        return match.group(0)
+                for p in patterns:
+                    m = re.search(p, body)
+                    if m:
+                        return m.group(0)
         except:
             pass
-        time.sleep(2.5)
+        time.sleep(2)
     return None
 
-def create_account(cfg, index=0):
-    print(f"{Fore.YELLOW}[{index}] Starting...")
+def create_driver(cfg):
+    options = uc.ChromeOptions()
+    if cfg.get("headless"):
+        options.add_argument("--headless=new")
+    if cfg.get("proxy"):
+        options.add_argument(f"--proxy-server={cfg['proxy']}")
+    
+    options.add_argument("--disable-blink-features=AutomationControlled")
+    options.add_argument("--no-sandbox")
+    options.add_argument("--disable-dev-shm-usage")
+    options.add_argument("--disable-gpu")
+    options.add_argument("--window-size=500,780")
+    options.add_argument("--lang=en-US")
+    
+    driver = uc.Chrome(options=options, use_subprocess=True)
+    driver.set_page_load_timeout(25)
+    return driver
+
+def safe_find(driver, by, value, timeout=8):
+    try:
+        return WebDriverWait(driver, timeout).until(EC.presence_of_element_located((by, value)))
+    except:
+        return None
+
+def create_account(cfg, index):
+    safe_print(f"{Fore.YELLOW}[{index}] Starting account generation...")
     driver = None
     try:
         email, mail_pass, mail_token = create_temp_mail()
         username = generate_username()
         password = generate_password()
-        print(f"{Fore.CYAN}[{index}] Email: {email}")
-        print(f"{Fore.CYAN}[{index}] Username: {username}")
+        
+        safe_print(f"{Fore.CYAN}[{index}] Email    : {email}")
+        safe_print(f"{Fore.CYAN}[{index}] Username : {username}")
 
-        options = uc.ChromeOptions()
-        if cfg.get("headless"):
-            options.add_argument("--headless=new")
-        if cfg.get("proxy"):
-            options.add_argument(f'--proxy-server={cfg["proxy"]}')
-        
-        options.add_argument("--disable-blink-features=AutomationControlled")
-        options.add_argument("--no-sandbox")
-        options.add_argument("--disable-dev-shm-usage")
-        
-        driver = uc.Chrome(options=options, use_subprocess=True)
-        driver.set_window_size(480, 750)
-        
+        driver = create_driver(cfg)
         driver.get("https://discord.com/register")
-        time.sleep(1.5)
-
-        wait = WebDriverWait(driver, 15)
+        time.sleep(1.2)
 
         # Email
-        email_input = wait.until(EC.presence_of_element_located((By.NAME, "email")))
-        email_input.clear()
-        email_input.send_keys(email)
-        time.sleep(0.3)
-
+        email_el = safe_find(driver, By.NAME, "email")
+        if email_el:
+            email_el.clear()
+            email_el.send_keys(email)
+        
         # Display name
         try:
-            display = driver.find_element(By.NAME, "global_name")
-            display.clear()
-            display.send_keys(username)
+            disp = driver.find_element(By.NAME, "global_name")
+            disp.clear()
+            disp.send_keys(username)
         except:
             pass
 
         # Username
-        user_input = driver.find_element(By.NAME, "username")
-        user_input.clear()
-        user_input.send_keys(username)
-        time.sleep(0.2)
+        user_el = safe_find(driver, By.NAME, "username")
+        if user_el:
+            user_el.clear()
+            user_el.send_keys(username)
 
         # Password
-        pass_input = driver.find_element(By.NAME, "password")
-        pass_input.clear()
-        pass_input.send_keys(password)
-        time.sleep(0.3)
+        pass_el = safe_find(driver, By.NAME, "password")
+        if pass_el:
+            pass_el.clear()
+            pass_el.send_keys(password)
 
-        # === FIXED 18+ DATE OF BIRTH ===
+        time.sleep(0.4)
+
+        # ===== 18+ DATE OF BIRTH (HARDENED) =====
         try:
-            # Month - January to December
-            month_select = Select(wait.until(EC.presence_of_element_located(
-                (By.XPATH, "//select[contains(@aria-label,'Month') or contains(@id,'month') or contains(@name,'month')]")
-            )))
-            month_select.select_by_index(random.randint(1, 12))
-            
-            # Day
-            day_select = Select(driver.find_element(
-                By.XPATH, "//select[contains(@aria-label,'Day') or contains(@id,'day') or contains(@name,'day')]"
-            ))
-            day_select.select_by_index(random.randint(1, 28))
-            
-            # Year - 1990 to 2005 (18+ guaranteed)
-            year_select = Select(driver.find_element(
-                By.XPATH, "//select[contains(@aria-label,'Year') or contains(@id,'year') or contains(@name,'year')]"
-            ))
-            year_select.select_by_value(str(random.randint(1990, 2005)))
-            
-            print(f"{Fore.GREEN}[{index}] DOB set (18+)")
+            selects = driver.find_elements(By.TAG_NAME, "select")
+            if len(selects) >= 3:
+                # Month
+                Select(selects[0]).select_by_index(random.randint(1, 12))
+                # Day
+                Select(selects[1]).select_by_index(random.randint(1, 28))
+                # Year 1990-2004 → always 18+
+                year = str(random.randint(1990, 2004))
+                Select(selects[2]).select_by_value(year)
+                safe_print(f"{Fore.GREEN}[{index}] DOB set to year {year} (18+)")
+            else:
+                # Alternative selectors
+                for label, idx, val in [
+                    ("Month", 1, None),
+                    ("Day", 1, None),
+                    ("Year", None, str(random.randint(1990, 2004)))
+                ]:
+                    try:
+                        el = driver.find_element(By.XPATH, f"//select[contains(@aria-label,'{label}')]")
+                        if val:
+                            Select(el).select_by_value(val)
+                        else:
+                            Select(el).select_by_index(random.randint(1, 12 if label=="Month" else 28))
+                    except:
+                        pass
         except Exception as e:
-            print(f"{Fore.RED}[{index}] DOB error: {e}")
-            # Fallback: try clicking and typing
-            try:
-                selects = driver.find_elements(By.TAG_NAME, "select")
-                if len(selects) >= 3:
-                    Select(selects[0]).select_by_index(random.randint(1, 12))
-                    Select(selects[1]).select_by_index(random.randint(1, 28))
-                    Select(selects[2]).select_by_value(str(random.randint(1990, 2005)))
-            except:
-                pass
+            safe_print(f"{Fore.RED}[{index}] DOB warning: {e}")
 
-        time.sleep(0.5)
+        time.sleep(0.3)
 
         # Submit
         try:
-            submit = driver.find_element(By.XPATH, "//button[@type='submit']")
-            submit.click()
+            btn = driver.find_element(By.XPATH, "//button[@type='submit']")
+            btn.click()
         except:
             pass
 
-        print(f"{Fore.YELLOW}[{index}] CAPTCHA appearing... Solve it manually (40 seconds)")
-        time.sleep(40)
+        safe_print(f"{Fore.YELLOW}[{index}] CAPTCHA incoming → Solve it now (35 sec)")
+        time.sleep(35)
 
-        # Wait a bit more after captcha
-        time.sleep(3)
-
-        # Email verification
-        print(f"{Fore.CYAN}[{index}] Waiting for verification email...")
-        link = wait_for_verification_link(mail_token, timeout=80)
+        # Verification
+        safe_print(f"{Fore.CYAN}[{index}] Waiting for verification email...")
+        link = wait_for_verification_link(mail_token, timeout=70)
         if link:
             driver.get(link)
-            print(f"{Fore.GREEN}[{index}] Email verified successfully")
-            time.sleep(3)
+            safe_print(f"{Fore.GREEN}[{index}] Email verified")
+            time.sleep(2.5)
         else:
-            print(f"{Fore.RED}[{index}] Verification link not found")
+            safe_print(f"{Fore.RED}[{index}] Verification link not received")
 
-        # Optional server join
-        if cfg.get("invite_code"):
+        # Optional invite
+        invite = cfg.get("invite_code", "").strip()
+        if invite:
             try:
-                driver.get(f"https://discord.com/invite/{cfg['invite_code']}")
-                time.sleep(2.5)
-                join_btn = wait.until(EC.element_to_be_clickable(
-                    (By.XPATH, "//button[contains(.,'Accept Invite') or contains(.,'Join') or contains(.,'Continue')]")
-                ))
-                join_btn.click()
-                print(f"{Fore.GREEN}[{index}] Joined server")
+                driver.get(f"https://discord.com/invite/{invite}")
                 time.sleep(2)
+                for xpath in [
+                    "//button[contains(.,'Accept Invite')]",
+                    "//button[contains(.,'Join')]",
+                    "//button[contains(.,'Continue to Discord')]"
+                ]:
+                    try:
+                        b = WebDriverWait(driver, 4).until(EC.element_to_be_clickable((By.XPATH, xpath)))
+                        b.click()
+                        safe_print(f"{Fore.GREEN}[{index}] Joined server")
+                        break
+                    except:
+                        continue
+                time.sleep(1.5)
             except:
-                print(f"{Fore.YELLOW}[{index}] Could not join server")
+                pass
 
-        # Extract token
+        # Token extraction
         token = None
         try:
-            token = driver.execute_script("""
-                let token = localStorage.getItem('token');
-                if (token) return token.replace(/"/g, '');
-                return null;
-            """)
+            token = driver.execute_script("return localStorage.getItem('token')")
+            if token:
+                token = token.replace('"', '')
         except:
             pass
 
         if not token:
             try:
                 token = driver.execute_script("""
-                    return window.localStorage.token ? window.localStorage.token.replace(/"/g,'') : null;
+                    try {
+                        return (webpackChunkdiscord_app.push([[Math.random()],{},e=>{m=[];for(let c in e.c)m.push(e.c[c])}]),m)
+                            .find(m=>m?.exports?.default?.getToken!==void 0).exports.default.getToken();
+                    } catch(e) { return null; }
                 """)
             except:
                 pass
 
-        account_line = f"{email}:{password}:{username}:{token or 'NO_TOKEN'}"
+        line = f"{email}:{password}:{username}:{token or 'NO_TOKEN'}"
         
         with open("accounts.txt", "a", encoding="utf-8") as f:
-            f.write(account_line + "\n")
+            f.write(line + "\n")
 
-        print(f"{Fore.GREEN}[{index}] SUCCESS → {account_line}")
-        return account_line
+        safe_print(f"{Fore.GREEN}[{index}] SUCCESS → {line}")
+        return line
 
     except Exception as e:
-        print(f"{Fore.RED}[{index}] Error: {e}")
+        safe_print(f"{Fore.RED}[{index}] Failed: {e}")
         return None
     finally:
         if driver:
@@ -274,43 +297,57 @@ def create_account(cfg, index=0):
 
 def main():
     os.system("cls" if os.name == "nt" else "clear")
-    print(BANNER)
+    safe_print(BANNER)
+
     cfg = load_config()
 
-    print(f"{Fore.WHITE}[1] Generate Accounts")
-    print(f"{Fore.WHITE}[2] Exit")
+    safe_print(f"{Fore.WHITE}[1] Generate Accounts")
+    safe_print(f"{Fore.WHITE}[2] Exit")
 
     try:
         choice = input(f"\n{Fore.CYAN}Option → ").strip()
-    except RuntimeError:
+    except:
         choice = "1"
-        print(f"{Fore.YELLOW}No console input detected, starting generation...")
+        safe_print(f"{Fore.YELLOW}Auto-start enabled")
 
     if choice != "1":
+        safe_print("Exiting...")
+        time.sleep(1.5)
         return
 
     try:
-        count_str = input(f"{Fore.CYAN}How many accounts? → ").strip()
-        count = int(count_str) if count_str else 1
-    except (RuntimeError, ValueError):
+        raw = input(f"{Fore.CYAN}How many accounts? → ").strip()
+        count = int(raw) if raw.isdigit() and int(raw) > 0 else 1
+    except:
         count = 1
-        print(f"{Fore.YELLOW}Defaulting to 1 account")
 
-    threads = min(int(cfg.get("threads", 1)), 3)
+    threads = max(1, min(int(cfg.get("threads", 1)), 3))
 
-    print(f"{Fore.MAGENTA}\nGenerating {count} account(s) | Threads: {threads}\n")
+    safe_print(f"\n{Fore.MAGENTA}Generating {count} account(s) | Threads: {threads}\n")
 
+    results = []
     with ThreadPoolExecutor(max_workers=threads) as executor:
-        futures = [executor.submit(create_account, cfg, i+1) for i in range(count)]
-        for f in futures:
-            f.result()
+        futures = {executor.submit(create_account, cfg, i+1): i+1 for i in range(count)}
+        for future in as_completed(futures):
+            try:
+                res = future.result()
+                if res:
+                    results.append(res)
+            except Exception as e:
+                safe_print(f"{Fore.RED}Thread crashed: {e}")
 
-    print(f"\n{Fore.GREEN}Done. Check accounts.txt")
-    
+    safe_print(f"\n{Fore.GREEN}Finished. Generated: {len(results)} | Check accounts.txt")
+    safe_print(f"\n{Fore.YELLOW}Press Enter to close...")
     try:
-        input("Press Enter to exit...")
-    except RuntimeError:
-        time.sleep(6)
+        input()
+    except:
+        time.sleep(10)
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as e:
+        safe_print(f"\n{Fore.RED}Fatal Error: {e}")
+        traceback.print_exc()
+        safe_print(f"\n{Fore.YELLOW}Window stays open for 25 seconds...")
+        time.sleep(25)

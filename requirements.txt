@@ -1,0 +1,5 @@
+undetected-chromedriver
+selenium
+requests
+colorama
+fake-useragent

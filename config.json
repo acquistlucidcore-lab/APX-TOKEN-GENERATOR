@@ -2,5 +2,7 @@
   "invite_code": "",
   "threads": 1,
   "headless": false,
-  "proxy": ""
+  "proxy": "",
+  "captcha_wait": 25,
+  "auto_dob": true
 }

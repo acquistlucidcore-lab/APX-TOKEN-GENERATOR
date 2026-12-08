@@ -43,7 +43,6 @@ def generate_password():
     return random_string(12) + "A1!"
 
 def create_temp_mail():
-    # mail.tm
     domains = requests.get("https://api.mail.tm/domains").json()["hydra:member"]
     domain = domains[0]["domain"]
     address = f"{random_string(12)}@{domain}"
@@ -66,7 +65,6 @@ def wait_for_verification_link(mail_token, timeout=120):
             msg_id = msgs["hydra:member"][0]["id"]
             full = requests.get(f"https://api.mail.tm/messages/{msg_id}", headers=headers).json()
             body = full.get("text") or full.get("html") or ""
-            # Discord verification link extract
             import re
             match = re.search(r'https://click\.discord\.com/ls/click\?upn=[^\s"<>]+', body)
             if not match:
@@ -77,7 +75,6 @@ def wait_for_verification_link(mail_token, timeout=120):
     return None
 
 def download_random_pfp(path="pfp.jpg"):
-    # simple random avatar from picsum (Pinterest heavy, this is reliable)
     try:
         r = requests.get("https://picsum.photos/400", timeout=10)
         with open(path, "wb") as f:
@@ -104,33 +101,27 @@ def create_account(cfg, index=0):
         driver = uc.Chrome(options=options, use_subprocess=True)
         driver.set_window_size(500, 800)
         
-        # Register page
         driver.get("https://discord.com/register")
         time.sleep(2)
 
         wait = WebDriverWait(driver, 20)
 
-        # Email
         email_input = wait.until(EC.presence_of_element_located((By.NAME, "email")))
         email_input.send_keys(email)
 
-        # Display name
         try:
             display = driver.find_element(By.NAME, "global_name")
             display.send_keys(username)
         except:
             pass
 
-        # Username
         user_input = driver.find_element(By.NAME, "username")
         user_input.clear()
         user_input.send_keys(username)
 
-        # Password
         pass_input = driver.find_element(By.NAME, "password")
         pass_input.send_keys(password)
 
-        # Date of birth
         try:
             month = Select(driver.find_element(By.XPATH, "//div[contains(text(),'Month')]/following::select[1] | //select[contains(@aria-label,'Month')]"))
             month.select_by_index(random.randint(1, 12))
@@ -141,7 +132,6 @@ def create_account(cfg, index=0):
         except Exception as e:
             print(f"{Fore.RED}DOB select issue: {e}")
 
-        # Checkbox / Continue
         time.sleep(1)
         try:
             continue_btn = driver.find_element(By.XPATH, "//button[@type='submit']")
@@ -149,14 +139,11 @@ def create_account(cfg, index=0):
         except:
             pass
 
-        print(f"{Fore.YELLOW}[{index}] CAPTCHA asche... solve koro manually (30-90s wait)")
-        # Manual captcha wait
-        time.sleep(45)  # Nono complete korbe
+        print(f"{Fore.YELLOW}[{index}] CAPTCHA asche... solve koro manually (45s wait)")
+        time.sleep(45)
 
-        # After captcha, wait for email verify page or success
         time.sleep(5)
 
-        # Email verification
         print(f"{Fore.CYAN}[{index}] Waiting verification email...")
         link = wait_for_verification_link(mail_token)
         if link:
@@ -166,7 +153,6 @@ def create_account(cfg, index=0):
         else:
             print(f"{Fore.RED}[{index}] Verify link paoa jayni")
 
-        # Optional invite join
         if cfg.get("invite_code"):
             driver.get(f"https://discord.com/invite/{cfg['invite_code']}")
             time.sleep(3)
@@ -177,14 +163,12 @@ def create_account(cfg, index=0):
             except:
                 pass
 
-        # Get token from localStorage
         token = driver.execute_script("""
             let token = null;
             const iframe = document.createElement('iframe');
             document.body.appendChild(iframe);
             token = iframe.contentWindow.localStorage.getItem('token');
             if (!token) {
-                // fallback
                 for (let key of Object.keys(localStorage)) {
                     if (key.includes('token')) {
                         token = localStorage.getItem(key);
@@ -196,8 +180,10 @@ def create_account(cfg, index=0):
         """)
 
         if not token:
-            # another common way
-            token = driver.execute_script("return (webpackChunkdiscord_app.push([[''],{},e=>{m=[];for(let c in e.c)m.push(e.c[c])}]),m).find(m=>m?.exports?.default?.getToken!==void 0).exports.default.getToken()")
+            try:
+                token = driver.execute_script("return (webpackChunkdiscord_app.push([[''],{},e=>{m=[];for(let c in e.c)m.push(e.c[c])}]),m).find(m=>m?.exports?.default?.getToken!==void 0).exports.default.getToken()")
+            except:
+                token = None
 
         account_line = f"{email}:{password}:{username}:{token or 'NO_TOKEN'}"
         with open("accounts.txt", "a", encoding="utf-8") as f:
@@ -223,13 +209,24 @@ def main():
 
     print(f"{Fore.WHITE}[1] Generate Accounts")
     print(f"{Fore.WHITE}[2] Exit")
-    choice = input(f"\n{Fore.CYAN}Option → ").strip()
+
+    try:
+        choice = input(f"\n{Fore.CYAN}Option → ").strip()
+    except RuntimeError:
+        choice = "1"
+        print(f"{Fore.YELLOW}No console input, defaulting to Generate...")
 
     if choice != "1":
         return
 
-    count = int(input(f"{Fore.CYAN}Koyta account? → ") or "1")
-    threads = min(int(cfg.get("threads", 1)), 4)  # max 4 as requested
+    try:
+        count_str = input(f"{Fore.CYAN}Koyta account? → ").strip()
+        count = int(count_str) if count_str else 1
+    except (RuntimeError, ValueError):
+        count = 1
+        print(f"{Fore.YELLOW}Default 1 account")
+
+    threads = min(int(cfg.get("threads", 1)), 4)
 
     print(f"{Fore.MAGENTA}\nGenerating {count} accounts | threads={threads}\n")
 
@@ -239,7 +236,11 @@ def main():
             f.result()
 
     print(f"\n{Fore.GREEN}Done. accounts.txt check koro.")
-    input("Enter chapo exit...")
+    
+    try:
+        input("Enter chapo exit...")
+    except RuntimeError:
+        time.sleep(8)
 
 if __name__ == "__main__":
     main()
